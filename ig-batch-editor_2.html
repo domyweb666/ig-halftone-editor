@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IG 黑底白字產生器（Halftone）</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400&family=Noto+Serif+TC:wght@300;400;500&family=LXGW+WenKai+TC&family=Chiron+Sung+HK:wght@300;400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --ink:#f2f2f0;
+    --paper:#0a0a0a;
+    --ui-bg:#161616;
+    --ui-panel:#1e1e1e;
+    --ui-line:#333;
+    --ui-text:#ddd;
+    --ui-dim:#888;
+    --warn:#e0a458;
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  body{
+    font-family:"Noto Sans TC","PingFang TC",sans-serif;
+    background:var(--ui-bg);
+    color:var(--ui-text);
+    height:100vh;
+    display:flex;
+    overflow:hidden;
+  }
+
+  /* ===== 左側面板 ===== */
+  .panel{
+    width:400px;
+    flex-shrink:0;
+    background:var(--ui-panel);
+    border-right:1px solid var(--ui-line);
+    padding:28px 24px;
+    overflow-y:auto;
+    display:flex;
+    flex-direction:column;
+  }
+  .panel h1{ font-size:16px; font-weight:500; letter-spacing:0.12em; margin-bottom:4px; }
+  .panel .sub{ font-size:12px; color:var(--ui-dim); margin-bottom:20px; }
+
+  /* 張數列表 */
+  .slides{ margin-bottom:16px; }
+  .slide-item{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    padding:9px 12px;
+    border:1px solid var(--ui-line);
+    border-radius:6px;
+    margin-bottom:6px;
+    cursor:pointer;
+    font-size:13px;
+  }
+  .slide-item:hover{ border-color:#555; }
+  .slide-item.active{ border-color:#888; background:#262626; }
+  .slide-item .num{
+    font-size:11px;
+    color:var(--ui-dim);
+    font-variant-numeric:tabular-nums;
+    flex-shrink:0;
+  }
+  .slide-item .preview-text{
+    flex:1;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    color:var(--ui-text);
+  }
+  .slide-item .del{
+    flex-shrink:0;
+    background:none;
+    border:none;
+    color:var(--ui-dim);
+    cursor:pointer;
+    font-size:14px;
+    padding:0 2px;
+    line-height:1;
+  }
+  .slide-item .del:hover{ color:#e08080; }
+  .add-slide{
+    width:100%;
+    padding:9px;
+    background:none;
+    border:1px dashed var(--ui-line);
+    border-radius:6px;
+    color:var(--ui-dim);
+    font-family:inherit;
+    font-size:13px;
+    cursor:pointer;
+  }
+  .add-slide:hover{ border-color:#666; color:var(--ui-text); }
+
+  /* 編輯區 */
+  .field{ margin-top:20px; margin-bottom:18px; }
+  .field-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    margin-bottom:6px;
+  }
+  .field-head label{ font-size:13px; font-weight:500; letter-spacing:0.06em; }
+  .count{
+    font-size:11px;
+    color:var(--ui-dim);
+    font-variant-numeric:tabular-nums;
+  }
+  .count.over{ color:var(--warn); }
+  textarea, input[type=text]{
+    width:100%;
+    background:#141414;
+    border:1px solid var(--ui-line);
+    border-radius:6px;
+    color:var(--ui-text);
+    font-family:inherit;
+    font-size:14px;
+    line-height:1.8;
+    padding:12px;
+    resize:vertical;
+  }
+  textarea:focus, input[type=text]:focus{ outline:none; border-color:#555; }
+  select{
+    width:100%;
+    background:#141414;
+    border:1px solid var(--ui-line);
+    border-radius:6px;
+    color:var(--ui-text);
+    font-family:inherit;
+    font-size:14px;
+    padding:11px 12px;
+    cursor:pointer;
+  }
+  select:focus{ outline:none; border-color:#555; }
+  textarea#f-text{ height:260px; }
+  .hint{ font-size:11px; color:var(--ui-dim); margin-top:6px; line-height:1.6; }
+
+  .btn{
+    width:100%;
+    padding:13px;
+    background:var(--ink);
+    color:#111;
+    border:none;
+    border-radius:6px;
+    font-family:inherit;
+    font-size:14px;
+    font-weight:500;
+    letter-spacing:0.08em;
+    cursor:pointer;
+    margin-top:8px;
+  }
+  .btn:hover{ background:#fff; }
+  .btn.secondary{
+    background:none;
+    border:1px solid var(--ui-line);
+    color:var(--ui-text);
+  }
+  .btn.secondary:hover{ border-color:#666; background:#262626; }
+  .btn:disabled{ opacity:0.5; cursor:wait; }
+
+  /* ===== 右側預覽 ===== */
+  .stage{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    align-items:center;
+    padding:32px;
+    overflow:hidden;
+    gap:16px;
+  }
+  .stage .page-label{
+    font-size:12px;
+    color:var(--ui-dim);
+    letter-spacing:0.2em;
+    font-variant-numeric:tabular-nums;
+  }
+  .canvas-scaler{ position:relative; }
+  .canvas-scaler .canvas{ transform-origin:top left; }
+
+  .canvas{
+    width:1080px;
+    height:1350px;
+    background:var(--paper);
+    position:relative;
+    overflow:hidden;
+    box-shadow:0 20px 60px rgba(0,0,0,0.5);
+  }
+  .canvas .dots-base{
+    position:absolute; inset:0;
+    background-image:radial-gradient(circle, rgba(255,255,255,0.10) 1px, transparent 1.1px);
+    background-size:5px 5px;
+    pointer-events:none; z-index:1;
+  }
+  .canvas .dots-corner{
+    position:absolute;
+    right:-120px; bottom:-120px;
+    width:560px; height:560px;
+    background-image:radial-gradient(circle, rgba(255,255,255,0.30) 2.4px, transparent 2.6px);
+    background-size:11px 11px;
+    -webkit-mask-image:radial-gradient(circle at 100% 100%, black 0%, transparent 68%);
+            mask-image:radial-gradient(circle at 100% 100%, black 0%, transparent 68%);
+    pointer-events:none; z-index:1;
+  }
+  .content{
+    position:relative; z-index:2;
+    height:100%;
+    display:flex; flex-direction:column; justify-content:center;
+    padding:0 128px;
+    color:var(--ink);
+  }
+  .p-text{
+    font-family:var(--font-main,"Noto Sans TC");
+    font-size:46px;
+    font-weight:var(--weight-main,400);
+    line-height:1.95;
+    letter-spacing:0.06em;
+    white-space:pre-wrap;
+  }
+  .p-author{
+    margin-top:88px;
+    font-family:var(--font-main,"Noto Sans TC");
+    font-size:26px;
+    font-weight:300;
+    letter-spacing:0.28em;
+    color:rgba(242,242,240,0.45);
+    white-space:pre-wrap;
+  }
+</style>
+</head>
+<body>
+
+<aside class="panel">
+  <h1>IG 黑底白字產生器</h1>
+  <p class="sub">1080 × 1350・Halftone・批量輸出</p>
+
+  <div class="slides" id="slideList"></div>
+  <button class="add-slide" id="btn-add">＋ 新增一張</button>
+
+  <div class="field">
+    <div class="field-head">
+      <label for="f-text">這張的文字</label>
+      <span class="count" id="c-text">0 / 建議 130 字內</span>
+    </div>
+    <textarea id="f-text" placeholder="直接打字，空一行就是分段。"></textarea>
+    <p class="hint">空一行分段、換行原樣呈現。超過建議字數版面會開始擠。</p>
+  </div>
+
+  <div class="field">
+    <div class="field-head">
+      <label for="f-font">字體（每張共用）</label>
+    </div>
+    <select id="f-font"></select>
+    <p class="hint" id="font-note"></p>
+  </div>
+
+  <div class="field">
+    <div class="field-head">
+      <label for="f-author">署名（每張共用，留空則不顯示）</label>
+    </div>
+    <input type="text" id="f-author" value="@domyweb_fc">
+  </div>
+
+  <button class="btn secondary" id="btn-dl-one">下載這張 PNG</button>
+  <button class="btn" id="btn-dl-all">批量下載全部（ZIP）</button>
+</aside>
+
+<main class="stage">
+  <p class="page-label" id="pageLabel">01 / 01</p>
+  <div class="canvas-scaler" id="scaler">
+    <div class="canvas">
+      <div class="dots-base"></div>
+      <div class="dots-corner"></div>
+      <div class="content">
+        <p class="p-text" id="p-text"></p>
+        <p class="p-author" id="p-author"></p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const LIMIT = 130;
+
+/* ===== 字體清單 ===== */
+const FONTS = [
+  { id:'sans',   label:'黑體（Noto Sans）— 現代、清楚',        css:'"Noto Sans TC"',  weight:400, note:'乾淨俐落，貼近你原本參考圖的調性。' },
+  { id:'serif',  label:'宋體（Noto Serif）— 經典、文氣',        css:'"Noto Serif TC"', weight:400, note:'標準明體，黑底白字書摘感最強，推薦給金句卡。' },
+  { id:'serifL', label:'宋體細體（Noto Serif Light）— 安靜、優雅', css:'"Noto Serif TC"', weight:300, note:'更細的明體，留白感重、文青味，字多時建議放大行距。' },
+  { id:'chiron', label:'宋體・Chiron — 螢幕優化、現代宋',         css:'"Chiron Sung HK"',weight:400, note:'為螢幕設計的新宋體，筆畫比傳統明體俐落，不會太古典。' },
+  { id:'kai',    label:'楷書（LXGW 文楷）— 手寫、溫潤',          css:'"LXGW WenKai TC"',weight:400, note:'帶手寫筆意，溫度高、像筆記，適合偏個人、感性的內容。' },
+];
+let currentFont = FONTS[1]; // 預設改成宋體
+
+/* ===== 狀態 ===== */
+let slides = [
+  '我在卡住的人身上，看到一個共同模式：\n\n他們永遠很忙，永遠在動。瀏覽器開著四十七個分頁，待辦清單寫滿一整本筆記。但你問他們，這週做了哪件真正重要的事——腦中一片空白。',
+  '忙碌不能衡量價值。\n\n把焦點放回「有用」，人生就會開始改變。',
+];
+let current = 0;
+
+const charCount = s => s.replace(/\s/g,'').length;
+const pad2 = n => String(n).padStart(2,'0');
+
+/* ===== 渲染 ===== */
+function renderList(){
+  const list = $('slideList');
+  list.innerHTML = '';
+  slides.forEach((text, i) => {
+    const item = document.createElement('div');
+    item.className = 'slide-item' + (i === current ? ' active' : '');
+    item.innerHTML = `
+      <span class="num">${pad2(i+1)}</span>
+      <span class="preview-text">${text.trim().replace(/\n+/g,'　').slice(0,18) || '（空白）'}</span>
+      <button class="del" title="刪除這張">✕</button>`;
+    item.addEventListener('click', () => { current = i; renderAll(); });
+    item.querySelector('.del').addEventListener('click', e => {
+      e.stopPropagation();
+      if (slides.length === 1){ slides[0] = ''; }
+      else {
+        slides.splice(i, 1);
+        if (current >= slides.length) current = slides.length - 1;
+      }
+      renderAll();
+    });
+    list.appendChild(item);
+  });
+}
+
+function renderEditor(){
+  $('f-text').value = slides[current];
+  updateCount();
+}
+
+function updateCount(){
+  const n = charCount(slides[current]);
+  const el = $('c-text');
+  el.textContent = `${n} / 建議 ${LIMIT} 字內`;
+  el.classList.toggle('over', n > LIMIT);
+}
+
+function renderPreview(){
+  $('p-text').textContent = slides[current];
+  const author = $('f-author').value.trim();
+  $('p-author').textContent = author;
+  $('p-author').style.display = author ? '' : 'none';
+  $('pageLabel').textContent = `${pad2(current+1)} / ${pad2(slides.length)}`;
+}
+
+function renderAll(){ renderList(); renderEditor(); renderPreview(); }
+
+/* ===== 字體選單 ===== */
+function initFontSelect(){
+  const sel = $('f-font');
+  FONTS.forEach(f => {
+    const o = document.createElement('option');
+    o.value = f.id;
+    o.textContent = f.label;
+    sel.appendChild(o);
+  });
+  sel.value = currentFont.id;
+  applyFont();
+  sel.addEventListener('change', e => {
+    currentFont = FONTS.find(f => f.id === e.target.value);
+    applyFont();
+    renderPreview();
+  });
+}
+function applyFont(){
+  const canvas = document.querySelector('.canvas');
+  canvas.style.setProperty('--font-main', currentFont.css);
+  canvas.style.setProperty('--weight-main', currentFont.weight);
+  $('font-note').textContent = currentFont.note;
+}
+
+function fitPreview(){
+  const stage = document.querySelector('.stage');
+  const s = Math.min(
+    (stage.clientWidth - 64) / 1080,
+    (stage.clientHeight - 110) / 1350,
+    1
+  );
+  const scaler = $('scaler');
+  scaler.style.width = (1080 * s) + 'px';
+  scaler.style.height = (1350 * s) + 'px';
+  scaler.querySelector('.canvas').style.transform = `scale(${s})`;
+}
+
+/* ===== 事件 ===== */
+$('f-text').addEventListener('input', e => {
+  slides[current] = e.target.value;
+  updateCount();
+  renderPreview();
+  renderList();
+});
+$('f-author').addEventListener('input', renderPreview);
+$('btn-add').addEventListener('click', () => {
+  slides.push('');
+  current = slides.length - 1;
+  renderAll();
+  $('f-text').focus();
+});
+window.addEventListener('resize', fitPreview);
+
+renderAll();
+initFontSelect();
+fitPreview();
+
+/* ===== PNG 繪製（1080×1350 原尺寸重繪） ===== */
+const NO_LINE_START = '，。、：；！？）」』〉》…—％';
+
+function wrapText(ctx, text, maxWidth){
+  const lines = [];
+  for (const raw of text.split('\n')){
+    let line = '';
+    for (const ch of raw){
+      const test = line + ch;
+      if (ctx.measureText(test).width > maxWidth && line !== ''){
+        if (NO_LINE_START.includes(ch)){ lines.push(line + ch); line = ''; }
+        else { lines.push(line); line = ch; }
+      } else line = test;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+async function drawSlide(text, author){
+  const W = 1080, H = 1350, PAD = 128;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+
+  // 背景
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fillRect(0, 0, W, H);
+
+  // Halftone 層 1：全畫面細網點（固定 5px）
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  for (let y = 2.5; y < H; y += 5)
+    for (let x = 2.5; x < W; x += 5){
+      ctx.beginPath(); ctx.arc(x, y, 1, 0, Math.PI*2); ctx.fill();
+    }
+
+  // Halftone 層 2：右下角放大網點漸層
+  const cornerX = W + 120, cornerY = H + 120;
+  const fade = 560 * 0.68;
+  for (let y = H + 120 - 560 + 5.5; y < H; y += 11)
+    for (let x = W + 120 - 560 + 5.5; x < W; x += 11){
+      if (x < 0 || y < 0) continue;
+      const d = Math.hypot(x - cornerX, y - cornerY);
+      const a = Math.max(0, 1 - d / fade) * 0.30;
+      if (a <= 0.005) continue;
+      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(x, y, 2.4, 0, Math.PI*2); ctx.fill();
+    }
+
+  // 文字（統一格式：46px / 行高 1.95 / 字距 0.06em，字體依選單）
+  ctx.textBaseline = 'middle';
+  const maxW = W - PAD*2;
+  const LH = 46 * 1.95;
+  const mainFont = `${currentFont.weight} 46px ${currentFont.css}, "Noto Sans TC", sans-serif`;
+  const authorFont = `300 26px ${currentFont.css}, "Noto Sans TC", sans-serif`;
+
+  ctx.font = mainFont;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = (46*0.06) + 'px';
+  const mainLines = wrapText(ctx, text.trim(), maxW);
+
+  let authorLines = [];
+  const authorLH = 26 * 1.5;
+  if (author){
+    ctx.font = authorFont;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = (26*0.28) + 'px';
+    authorLines = wrapText(ctx, author, maxW);
+  }
+
+  const totalH = mainLines.length * LH
+    + (author ? 88 + authorLines.length * authorLH : 0);
+  let yPos = (H - totalH) / 2;
+
+  ctx.font = mainFont;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = (46*0.06) + 'px';
+  ctx.fillStyle = '#f2f2f0';
+  mainLines.forEach(line => {
+    ctx.fillText(line, PAD, yPos + LH/2);
+    yPos += LH;
+  });
+
+  if (author){
+    yPos += 88;
+    ctx.font = authorFont;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = (26*0.28) + 'px';
+    ctx.fillStyle = 'rgba(242,242,240,0.45)';
+    authorLines.forEach(line => {
+      ctx.fillText(line, PAD, yPos + authorLH/2);
+      yPos += authorLH;
+    });
+  }
+
+  return cv;
+}
+
+async function loadFonts(){
+  const jobs = [];
+  for (const f of FONTS){
+    jobs.push(document.fonts.load(`${f.weight} 46px ${f.css}`));
+    jobs.push(document.fonts.load(`300 26px ${f.css}`));
+  }
+  await Promise.all(jobs);
+  await document.fonts.ready;
+}
+
+/* ===== 下載 ===== */
+$('btn-dl-one').addEventListener('click', async () => {
+  await loadFonts();
+  const cv = await drawSlide(slides[current], $('f-author').value.trim());
+  const a = document.createElement('a');
+  a.download = `ig-${pad2(current+1)}.png`;
+  a.href = cv.toDataURL('image/png');
+  a.click();
+});
+
+$('btn-dl-all').addEventListener('click', async () => {
+  const btn = $('btn-dl-all');
+  btn.disabled = true;
+  const original = btn.textContent;
+  try{
+    await loadFonts();
+    const zip = new JSZip();
+    const author = $('f-author').value.trim();
+    for (let i = 0; i < slides.length; i++){
+      btn.textContent = `輸出中… ${i+1} / ${slides.length}`;
+      const cv = await drawSlide(slides[i], author);
+      const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+      zip.file(`ig-${pad2(i+1)}.png`, blob);
+    }
+    btn.textContent = '打包中…';
+    const zipBlob = await zip.generateAsync({ type:'blob' });
+    const a = document.createElement('a');
+    a.download = 'ig-posts.zip';
+    a.href = URL.createObjectURL(zipBlob);
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+});
+</script>
+
+</body>
+</html>
